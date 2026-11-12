@@ -1,0 +1,31 @@
+services:
+  iceberg-rest:
+    image: iceberg-rest:1.12.0
+    build:
+      context: .
+      args:
+        ICEBERG_VERSION: 1.12.0
+        ICEBERG_GIT_REF: apache-iceberg-1.12.0
+    container_name: iceberg-rest
+    ports:
+      - "8181:8181"
+    environment:
+      # JDBC (SQLite-файл) как бэкенд метастора.
+      # CATALOG_* => свойства каталога; data хранится в named volume iceberg-data.
+      CATALOG_CATALOG__IMPL: org.apache.iceberg.jdbc.JdbcCatalog
+      CATALOG_URI: jdbc:sqlite:/var/lib/iceberg/catalog.db?journal_mode=WAL
+      CATALOG_JDBC_USER: user
+      CATALOG_JDBC_PASSWORD: password
+      CATALOG_WAREHOUSE: file:///var/lib/iceberg/warehouse
+    volumes:
+      - iceberg-data:/var/lib/iceberg
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "-s", "http://localhost:8181/v1/config"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 40s
+    restart: unless-stopped
+
+volumes:
+  iceberg-data:
