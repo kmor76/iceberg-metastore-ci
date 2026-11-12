@@ -1,117 +1,162 @@
 # iceberg-metastore-ci
 
-***
-##  С чего начать?
-Для того, чтобы облегчить знакомство с сервисом GitFlic и первые шаги в нём, мы подготовили несколько рекомендаций.  
-Уже опытный пользователь? Отредактируйте данный **README** файл по своему усмотрению.  
-Не знаете что добавить в него? Перейдите в раздел `"Что должен содержать README файл"`, в котором описаны ключевые компоненты хорошего README файла. 
+Сборка **Apache Iceberg REST Catalog (метастор)** из исходников `apache/iceberg`
+**внутри Docker-контейнера** с последующей публикацией готового образа в
+Docker Registry GitFlic через GitFlic CI.
 
-## Добавьте свои файлы
-Если вы решили начать разработку проекта с создания репозитория в нашем сервисе, тогда клонируйте себе данный репозиторий следующим образом:
+REST-сервер Iceberg (класс `org.apache.iceberg.rest.RESTCatalogServer`) — это
+«обёртка» над бэкенд-каталогом. В данной конфигурации бэкендом метаданных
+выступает `JdbcCatalog` на **SQLite-файле**, поэтому данные метасторa
+сохраняются между перезапусками (том `/var/lib/iceberg`).
 
+## Состав репозитория
 
+| Путь | Назначение |
+|---|---|
+| `Dockerfile` | Многостадийная сборка: `builder` (Gradle-компиляция Iceberg) → `runtime` (JRE + jar сервера) |
+| `conf/entrypoint.sh` | Запуск `RESTCatalogServer` (конфигурация через env) |
+| `scripts/build.sh` | Локальная сборка образа |
+| `scripts/run.sh` | Локальный запуск с персистентным томом `./data` |
+| `docker-compose.yml` | Локальный запуск с named volume |
+| `.gitflic-ci.yaml` | GitFlic CI: сборка + smoke-тест + публикация в Docker Registry |
+| `plans/` | План реализации |
+
+## Требования
+
+- Docker (для локальной сборки/запуска);
+- интернет для скачивания исходников (`github.com/apache/iceberg` или зеркало)
+  и зависимостей Gradle (Maven Central);
+- на машине сборки желательно ≥ 4 ГБ ОЗУ и ≥ 10 ГБ диска.
+
+## Немного о сборке
+
+Из версии `1.12.0` REST-сервер собирается из модуля `open-api` монорепо
+`apache/iceberg` таском:
+
+```bash
+./gradlew :iceberg-open-api:shadowJar
 ```
-git clone https://gitflic.ru/project/kmor76/iceberg-metastore-ci.git
-cd iceberg-metastore-ci
-**добавьте первые файлы вашего проекта**
-git add .
-git commit -m "Первый коммит"
-git push -u origin master
+
+Артефакт — shaded-jar `iceberg-open-api-test-fixtures-runtime-*.jar`,
+который кладётся в образ как `iceberg-rest-server.jar`.
+
+Параметры `--build-arg` в `Dockerfile`:
+
+| Аргумент | По умолчанию | Описание |
+|---|---|---|
+| `ICEBERG_VERSION` | `1.12.0` | Версия (используется для тегов) |
+| `ICEBERG_GIT_REF` | `apache-iceberg-1.12.0` | Git-тег/ветка исходников |
+| `ICEBERG_SRC_URL` | `https://github.com/apache/iceberg.git` | URL исходников (fork/зеркало) |
+| `REST_PORT` | `8181` | Порт REST API |
+
+## Быстрый старт
+
+```bash
+# 1. Собрать образ из исходников
+./scripts/build.sh 1.12.0
+
+# 2. Запустить (данные сохраняются в ./data)
+./scripts/run.sh
+
+# или через docker compose
+docker compose up --build
 ```
 
-Уже что-то делали в проекте? В таком случае инициализируйте гит-репозиторий в корне проекта и добавьте текущий репозиторий как удалённый репозиторий:
+Проверка работоспособности:
 
+```bash
+curl -s http://localhost:8181/v1/config
+# ожидаем JSON c credentials/catalog из конфигурации и HTTP 200
 ```
-cd existing_folder
-git init
-git remote add origin https://gitflic.ru/project/kmor76/iceberg-metastore-ci.git
-git clone
-**добавьте новые файлы**
-git add .
-git commit -m "Новый коммит"
-git push -u origin master
+
+Каталогом можно пользоваться из клиентов Iceberg (Spark, Trino, Flink, PyIceberg):
+
+```bash
+pyiceberg --uri http://localhost:8181 list
 ```
-***
 
+Внутри образа для этого есть healthcheck: `curl /v1/config`.
 
-# Что должен содержать README файл
+## Конфигурация
 
+Сервер не принимает аргументов — вся конфигурация задаётся **переменными окружения
+`CATALOG_*`**. Правило трансформации в свойство каталога:
 
-Прежде всего, стоит понимать, что `README.md` — это краткая документация. Это первое, что видит человек, который открывает репозиторий. Поэтому здесь важно дать достаточно информации о проекте и рассказать, что он из себя представляет.
-Ключевая информация, которую должен содержать README файл:
+- префикс `CATALOG_` срезается;
+- `__` → `-`;
+- `_` → `.`;
+- имя приводится к нижнему регистру.
 
-## Название и описание
-Название проекта должно быть простым и понятным (чаще всего это одно слово).
-Описание должно описывать основные функции проекта, включая его особенности и назначение. 
-Если у вашего проекта есть альтернативные проекты, то в описании можно перечислить ключевые отличия, которые выделяют ваш проект на фоне всех остальных.
+Например:
 
-## Установка и настройка
-Также в `README` файле рекомендуется перечислить необходимые инструкции для установки, 
-будь то использование пакетных менеджеров (например, `Homebrew` на MacOS или `apt` на Linux), 
-зависимости, которые могут понадобиться в ходе использования, а также шаги по их настройке.
+| env | свойство каталога |
+|---|---|
+| `CATALOG_CATALOG__IMPL` | `catalog-impl` |
+| `CATALOG_URI` | `uri` |
+| `CATALOG_WAREHOUSE` | `warehouse` |
+| `CATALOG_JDBC_USER` | `jdbc.user` |
+| `CATALOG_REST_PORT` | `rest.port` |
 
-## Совместная разработка
-Можно добавить информацию о том, как принять участие в разработке вашего проекта, как стать непосредственным участником, правила оформления pull-requests и т.д.
+Бэкенд по умолчанию (зашит в образ) — JDBC SQLite:
 
-## Контакты
-Ссылки на внешние ресурсы, такие как документация, блог, страница проекта в социальных сетях, сообщество проекта и т.д.
+| env | значение |
+|---|---|
+| `CATALOG_CATALOG__IMPL` | `org.apache.iceberg.jdbc.JdbcCatalog` |
+| `CATALOG_URI` | `jdbc:sqlite:/var/lib/iceberg/catalog.db?journal_mode=WAL` |
+| `CATALOG_JDBC_USER` / `CATALOG_JDBC_PASSWORD` | `user` / `password` |
+| `CATALOG_WAREHOUSE` | `file:///var/lib/iceberg/warehouse` |
+| `CATALOG_REST_PORT` | `8181` |
 
-## Статус проекта
-В данном разделе рекомендуется указывать, на какой стадии находится проект, активно разрабатывается или находится в стадии застоя.
-Если же проект готов и во всю используется, можно указывать актуальную версию, а также последние изменения, которые были сделаны с момента предыдущего релиза.
+Прочее:
 
-***
+| env | значение по умолчанию | Описание |
+|---|---|---|
+| `REST_PORT` | `8181` | Порт для healthcheck (должен совпадать с `CATALOG_REST_PORT`) |
+| `LOG_LEVEL` | `INFO` | Уровень логирования (slf4j-simple) |
+| `LOG_CONFIG_DIR` | — | Каталог с файлами конфигурации логирования |
 
-# Полезные ссылки
+## Персистентность
 
-***
+Для хранения метаданных используется том `/var/lib/iceberg`:
 
-## Работа с проектом
+- `scripts/run.sh` монтирует `./data` из вашего каталога;
+- `docker-compose.yml` использует named volume `iceberg-data`;
+- при прямом `docker run` монтируйте любой том:
 
-- [ ] [Как создать проект](https://docs.gitflic.ru/project/project_create)
-- [ ] [Как импортировать проект](https://docs.gitflic.ru/project/import_base)
-- [ ] [Запросы на слияние](https://docs.gitflic.ru/project/merge_request)
-- [ ] [Зеркалирование проекта](https://docs.gitflic.ru/project/mirror)
-- [ ] [Импортировать проект с GitLab](https://docs.gitflic.ru/project/import)
+```bash
+docker run -d --name iceberg-rest \
+  -p 8181:8181 \
+  -v "$PWD/data:/var/lib/iceberg" \
+  iceberg-rest:1.12.0
+```
 
-## Команды
-- [ ] [Создание команды](https://docs.gitflic.ru/team/create)
-- [ ] [Обзор команды](https://docs.gitflic.ru/team/view)
-- [ ] [Настройка команды](https://docs.gitflic.ru/team/settings)
+## CI/CD (GitFlic)
 
-## Реестр пакетов
-- [ ] [Реестр пакетов](https://docs.gitflic.ru/registry/package)
-- [ ] [PyPi](https://docs.gitflic.ru/registry/pypi_registry)
-- [ ] [Generic](https://docs.gitflic.ru/registry/generic_registry)
-- [ ] [Maven](https://docs.gitflic.ru/registry/maven_registry)
-- [ ] [Docker](https://docs.gitflic.ru/registry/docker)
+Пайплайн `.gitflic-ci.yaml`:
 
-## Компании
-- [ ] [Создание компании](https://docs.gitflic.ru/company/create)
-- [ ] [Обзор компании](https://docs.gitflic.ru/company/view)
-- [ ] [Тарифы и оплата](https://docs.gitflic.ru/company/price)
-- [ ] [Запуск агента компании](https://docs.gitflic.ru/company/saas_runner_setup)
+1. `docker build` из исходников (в образе `docker:latest` + `docker:dind`);
+2. smoke-тест: запуск собранного образа и проверка `GET /v1/config`;
+3. `docker push` в реестр проекта:
+   `registry.gitflic.ru/project/{owner}/{project}/iceberg-rest:{1.12.0,latest}`.
 
-## CI/CD
-- [ ] [Что такое GitFlic CI/CD](https://docs.gitflic.ru/cicd/introduction)
-- [ ] [Задача (Job)](https://docs.gitflic.ru/cicd/job)
-- [ ] [Конвейер (pipeline)](https://docs.gitflic.ru/cicd/pipeline)
-- [ ] [Агенты](https://docs.gitflic.ru/cicd/agent)
-- [ ] [Справочник для .yaml файла](https://docs.gitflic.ru/cicd/gitflic-ci-yaml)
+Требуется агент с Docker-runner (`docker.privileged=true`). Логин в реестр
+выполняется предопределёнными переменными `CI_REGISTRY_USER` /
+`CI_REGISTRY_PASSWORD` (транспортный токен). См. комментарии в `.gitflic-ci.yaml`.
 
-## API
-- [ ] [Введение в GitFlic API](https://docs.gitflic.ru/api/intro)
-- [ ] [Методы для администратора](https://docs.gitflic.ru/api/admin)
-- [ ] [Получение access токена](https://docs.gitflic.ru/api/access-token)
+## Переход на внешний PostgreSQL
 
+Вместо SQLite можно использовать JDBC-каталог на PostgreSQL, переопределив env:
 
-## Панель администратора
-- [ ] [Панель администратора](https://docs.gitflic.ru/admin_panel/intro)
-- [ ] [Панель управления](https://docs.gitflic.ru/admin_panel/dashboard)
-- [ ] [Настройка LDAP](https://docs.gitflic.ru/admin_panel/ldap)
-- [ ] [Ключевые настройки](https://docs.gitflic.ru/admin_panel/settings)
+```bash
+docker run ... -e CATALOG_URI="jdbc:postgresql://<host>:<port>/iceberg" \
+  -e CATALOG_JDBC_USER=iceberg -e CATALOG_JDBC_PASSWORD=<secret> ...
+```
 
-## Общая информация
-- [ ] [Глоссарий](https://docs.gitflic.ru/common/gloss)
-- [ ] [Права доступа ролей](https://docs.gitflic.ru/common/manage_roles)
-- [ ] [Вебхуки](https://docs.gitflic.ru/common/webhook)
+Убедитесь, что JDBC-драйвер PostgreSQL присутствует в shaded-jar
+(`iceberg-open-api-test-fixtures-runtime-*.jar` его включает), либо
+соберите образ из версии/ветки, где он есть.
+
+## Исходники и лицензия
+
+- Исходный код: [apache/iceberg](https://github.com/apache/iceberg) (Apache License 2.0).
+- Сборка базируется на официальной структуре образа `apache/iceberg-rest-fixture`.
