@@ -1,0 +1,55 @@
+# GitFlic CI: сборка образа Iceberg REST Metastore из исходников и публикация в Docker Registry GitFlic.
+#
+# Требования:
+#   - агент GitFlic с Docker-окружением и привилегированным режимом
+#     (в конфиге агента: docker.privileged=true) для поддержки Docker-in-Docker;
+#   - если у агента указаны tags — добавьте их в job ниже;
+#   - доступ к реестру репозитория (docker login) обеспечивается
+#     предопределёнными переменными CI_REGISTRY / CI_REGISTRY_USER / CI_REGISTRY_PASSWORD
+#     (транспортный токен пользователя выдаётся GitFlic'ом).
+
+stages:
+  - build
+
+variables:
+  ICEBERG_VERSION: "1.12.0"
+  IMAGE_NAME: "iceberg-rest"
+
+build-and-publish:
+  stage: build
+  image: docker:latest
+  services:
+    - name: docker:dind
+      command: ["--tls=false"]
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+  script:
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+    # 1. Сборка из исходников apache/iceberg (tag apache-iceberg-{ICEBERG_VERSION})
+    - >-
+      docker build
+      --build-arg ICEBERG_VERSION="$ICEBERG_VERSION"
+      --build-arg ICEBERG_GIT_REF="apache-iceberg-$ICEBERG_VERSION"
+      -t "$CI_REGISTRY_IMAGE/$IMAGE_NAME:$CI_COMMIT_SHA"
+      .
+    # 2. Smoke-тест: запускаем собранный образ и ждём /v1/config (внутри контейнера есть curl)
+    - docker run -d --name iceberg-smoke "$CI_REGISTRY_IMAGE/$IMAGE_NAME:$CI_COMMIT_SHA"
+    - 'for i in $(seq 1 60); do
+         if docker exec iceberg-smoke curl -fs -o /dev/null http://localhost:8181/v1/config; then
+           echo "REST server is up";
+           break;
+         fi;
+         sleep 2;
+       done'
+    - docker exec iceberg-smoke curl -fs http://localhost:8181/v1/config
+    - docker rm -f iceberg-smoke
+    # 3. Публикация в Docker Registry проекта GitFlic
+    - docker tag "$CI_REGISTRY_IMAGE/$IMAGE_NAME:$CI_COMMIT_SHA" "$CI_REGISTRY_IMAGE/$IMAGE_NAME:$ICEBERG_VERSION"
+    - docker tag "$CI_REGISTRY_IMAGE/$IMAGE_NAME:$CI_COMMIT_SHA" "$CI_REGISTRY_IMAGE/$IMAGE_NAME:latest"
+    - docker push "$CI_REGISTRY_IMAGE/$IMAGE_NAME:$ICEBERG_VERSION"
+    - docker push "$CI_REGISTRY_IMAGE/$IMAGE_NAME:latest"
+  rules:
+    - if: $CI_COMMIT_REF_NAME == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
