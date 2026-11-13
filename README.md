@@ -22,7 +22,8 @@ REST-сервер Iceberg (класс `org.apache.iceberg.rest.RESTCatalogServer
 | `docker-compose.yml` | Локальный запуск с named volume |
 | `docker-compose.test.yml` | Запуск PyIceberg-теста против метастора (compose) |
 | `tests/pyiceberg/` | Код интеграционного теста PyIceberg (pytest) |
-| `.gitflic-ci.yaml` | GitFlic CI: сборка + smoke-тест + PyIceberg-тест + публикация в Docker Registry |
+| `charts/iceberg-metastore/` | Helm chart: метастор в Kubernetes (PostgreSQL + MinIO/S3) |
+| `.gitflic-ci.yaml` | GitFlic CI: helm-lint + сборка + smoke-тест + PyIceberg-тест + публикация в Docker Registry |
 | `plans/` | План реализации |
 
 ## Требования
@@ -218,9 +219,11 @@ docker run -d --name iceberg-rest \
 
 Пайплайн `.gitflic-ci.yaml`:
 
+0. стage `validate`: `helm lint` / `helm template` / `helm package` Helm-chart;
 1. `docker build` из исходников (в образе `docker:latest` + `docker:dind`);
 2. smoke-тест: запуск собранного образа и проверка `GET /v1/config`;
-3. `docker push` в реестр проекта:
+3. интеграционный тест PyIceberg (compose, `docker-compose.test.yml`);
+4. `docker push` в реестр проекта:
    `registry.gitflic.ru/project/{owner}/{project}/iceberg-rest:{1.12.0,latest}`.
 
 Требуется агент с Docker-runner (`docker.privileged=true`). Логин в реестр
@@ -236,9 +239,30 @@ docker run ... -e CATALOG_URI="jdbc:postgresql://<host>:<port>/iceberg" \
   -e CATALOG_JDBC_USER=iceberg -e CATALOG_JDBC_PASSWORD=<secret> ...
 ```
 
-Убедитесь, что JDBC-драйвер PostgreSQL присутствует в shaded-jar
-(`iceberg-open-api-test-fixtures-runtime-*.jar` его включает), либо
-соберите образ из версии/ветки, где он есть.
+JDBC-драйвер PostgreSQL **не** входит в shaded-jar: в образе он добавляется
+в `Dockerfile` (`/usr/lib/iceberg-rest/lib/postgresql.jar`) и подхватывается
+CLASSPATH'ом `entrypoint.sh` (`lib/*`). Образ `iceberg-rest:1.12.0` уже
+пересобран и перепубликован с драйвером.
+
+## Развёртывание в Kubernetes (Helm)
+
+В `charts/iceberg-metastore/` — Helm-chart метастора: backend **PostgreSQL**
+(`JdbcCatalog`) и warehouse **MinIO/S3** (S3FileIO). Разворачивает встроенные
+PostgreSQL и MinIO, либо подключается к внешним.
+
+```bash
+kubectl create secret docker-registry regcred \
+  --docker-server=registry.gitflic.ru --docker-username=<логин> --docker-password=<токен>
+
+helm install iceberg charts/iceberg-metastore \
+  --set imagePullSecrets[0].name=regcred
+
+helm test iceberg
+```
+
+Ключевые параметры: `catalog.jdbc.*`, `catalog.s3.*`, `catalog.warehouse`,
+`postgres.enabled`/`postgres.external.host`, `minio.enabled`/`minio.external.endpoint`.
+Подробности — в `charts/iceberg-metastore/README.md`.
 
 ## Исходники и лицензия
 
