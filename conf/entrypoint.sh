@@ -8,7 +8,7 @@
 
 set -eu
 
-CLASSPATH="iceberg-rest-server.jar"
+CLASSPATH="lib/*:iceberg-rest-server.jar"
 
 # Каталог с файлами конфигурации логирования (например, simplelogger.properties).
 if [ -n "${LOG_CONFIG_DIR:-}" ]; then

@@ -17,12 +17,14 @@ REST-сервер Iceberg (класс `org.apache.iceberg.rest.RESTCatalogServer
 | `conf/entrypoint.sh` | Запуск `RESTCatalogServer` (конфигурация через env) |
 | `scripts/build.sh` | Локальная сборка образа |
 | `scripts/push.sh` | Публикация собранного образа в Docker Registry GitFlic |
+| `scripts/publish-chart.sh` | Упаковка и публикация Helm chart в OCI-реестр GitFlic |
 | `scripts/run.sh` | Локальный запуск с персистентным томом `./data` |
 | `scripts/test-pyiceberg.sh` | Интеграционный тест PyIceberg против метастора (в Docker) |
 | `docker-compose.yml` | Локальный запуск с named volume |
 | `docker-compose.test.yml` | Запуск PyIceberg-теста против метастора (compose) |
 | `tests/pyiceberg/` | Код интеграционного теста PyIceberg (pytest) |
-| `.gitflic-ci.yaml` | GitFlic CI: сборка + smoke-тест + PyIceberg-тест + публикация в Docker Registry |
+| `charts/iceberg-metastore/` | Helm chart: метастор в Kubernetes (PostgreSQL + MinIO/S3) |
+| `.gitflic-ci.yaml` | GitFlic CI: helm-lint + сборка + smoke-тест + PyIceberg-тест + публикация в Docker Registry |
 | `plans/` | План реализации |
 
 ## Требования
@@ -218,9 +220,11 @@ docker run -d --name iceberg-rest \
 
 Пайплайн `.gitflic-ci.yaml`:
 
+0. стage `validate`: `helm lint` / `helm template` / `helm package` Helm-chart;
 1. `docker build` из исходников (в образе `docker:latest` + `docker:dind`);
 2. smoke-тест: запуск собранного образа и проверка `GET /v1/config`;
-3. `docker push` в реестр проекта:
+3. интеграционный тест PyIceberg (compose, `docker-compose.test.yml`);
+4. `docker push` в реестр проекта:
    `registry.gitflic.ru/project/{owner}/{project}/iceberg-rest:{1.12.0,latest}`.
 
 Требуется агент с Docker-runner (`docker.privileged=true`). Логин в реестр
@@ -236,9 +240,52 @@ docker run ... -e CATALOG_URI="jdbc:postgresql://<host>:<port>/iceberg" \
   -e CATALOG_JDBC_USER=iceberg -e CATALOG_JDBC_PASSWORD=<secret> ...
 ```
 
-Убедитесь, что JDBC-драйвер PostgreSQL присутствует в shaded-jar
-(`iceberg-open-api-test-fixtures-runtime-*.jar` его включает), либо
-соберите образ из версии/ветки, где он есть.
+JDBC-драйвер PostgreSQL **не** входит в shaded-jar: в образе он добавляется
+в `Dockerfile` (`/usr/lib/iceberg-rest/lib/postgresql.jar`) и подхватывается
+CLASSPATH'ом `entrypoint.sh` (`lib/*`). Образ `iceberg-rest:1.12.0` уже
+пересобран и перепубликован с драйвером.
+
+## Развёртывание в Kubernetes (Helm)
+
+В `charts/iceberg-metastore/` — Helm-chart метастора: backend **PostgreSQL**
+(`JdbcCatalog`) и **внешнее S3-хранилище** (S3FileIO). MinIO в chart не
+развёртывается — подключается к существующему S3-совместимому хранилищу.
+
+```bash
+kubectl create secret docker-registry regcred \
+  --docker-server=registry.gitflic.ru --docker-username=<логин> --docker-password=<токен>
+
+helm install iceberg charts/iceberg-metastore \
+  --set imagePullSecrets[0].name=regcred \
+  --set catalog.s3.endpoint=https://s3.example.com \
+  --set catalog.s3.accessKeyId=<access> --set catalog.s3.secretAccessKey=<secret> \
+  --set catalog.warehouse=s3://<bucket>/warehouse
+
+helm test iceberg
+```
+
+Ключевые параметры: `catalog.jdbc.*`, `catalog.s3.*` (endpoint/ключи),
+`catalog.warehouse`, `postgres.enabled`/`postgres.external.host`.
+Подробности — в `charts/iceberg-metastore/README.md`.
+
+### Публикация чарта в OCI-реестр GitFlic
+
+GitFlic хранит Helm-чарты как OCI-артефакты. Упаковка и публикация — скриптом
+`scripts/publish-chart.sh`:
+
+```bash
+# упаковка + публикация в oci://registry.gitflic.ru/helm/project/{owner}/{project}/iceberg-metastore
+GITFLIC_USER=kmor76 GITFLIC_TOKEN=<транспортный токен> ./scripts/publish-chart.sh
+```
+
+Установка прямо из реестра:
+
+```bash
+helm registry login registry.gitflic.ru --username kmor76 --password <токен>
+helm install iceberg \
+  oci://registry.gitflic.ru/helm/project/kmor76/iceberg-metastore-ci/iceberg-metastore \
+  --version 0.1.0 --set catalog.s3.endpoint=... --set catalog.warehouse=...
+```
 
 ## Исходники и лицензия
 

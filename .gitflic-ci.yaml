@@ -9,6 +9,7 @@
 #     (транспортный токен пользователя выдаётся GitFlic'ом).
 
 stages:
+  - validate
   - build
 
 variables:
@@ -18,6 +19,27 @@ variables:
   # проекта/пайплайна GitFlic, чтобы docker build пересобирал все слои
   # заново. По умолчанию кэш включён.
   DOCKER_NO_CACHE: "0"
+
+# Проверка и упаковка Helm chart (без публикации в Helm-реестр).
+validate-helm-chart:
+  stage: validate
+  image: alpine/helm:3.15.4
+  script:
+    - helm lint charts/iceberg-metastore
+    - helm package charts/iceberg-metastore --destination dist
+    # Рендер с типовыми значениями для внешнего S3 (в values они обязательны).
+    - >-
+      helm template iceberg charts/iceberg-metastore
+      --set catalog.s3.endpoint=https://s3.example.com
+      --set catalog.warehouse=s3://example-bucket/warehouse
+      > /dev/null
+  artifacts:
+    paths:
+      - dist/*.tgz
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_REF_NAME == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
 
 build-and-publish:
   stage: build
