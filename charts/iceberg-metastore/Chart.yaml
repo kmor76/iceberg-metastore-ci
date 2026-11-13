@@ -1,0 +1,25 @@
+apiVersion: v2
+name: iceberg-metastore
+description: |
+  Apache Iceberg REST Catalog metastore (RESTCatalogServer) with a JDBC
+  PostgreSQL backend (JdbcCatalog) and an S3-compatible warehouse (MinIO).
+type: application
+
+# Chart version.
+version: 0.1.0
+
+# Iceberg version the image is built from.
+appVersion: "1.12.0"
+
+keywords:
+  - iceberg
+  - rest
+  - catalog
+  - metastore
+  - postgresql
+  - minio
+  - lakehouse
+
+home: https://gitflic.ru/kmor76/iceberg-metastore-ci
+maintainers:
+  - name: kmor76
