@@ -17,8 +17,11 @@ REST-сервер Iceberg (класс `org.apache.iceberg.rest.RESTCatalogServer
 | `conf/entrypoint.sh` | Запуск `RESTCatalogServer` (конфигурация через env) |
 | `scripts/build.sh` | Локальная сборка образа |
 | `scripts/run.sh` | Локальный запуск с персистентным томом `./data` |
+| `scripts/test-pyiceberg.sh` | Интеграционный тест PyIceberg против метастора (в Docker) |
 | `docker-compose.yml` | Локальный запуск с named volume |
-| `.gitflic-ci.yaml` | GitFlic CI: сборка + smoke-тест + публикация в Docker Registry |
+| `docker-compose.test.yml` | Запуск PyIceberg-теста против метастора (compose) |
+| `tests/pyiceberg/` | Код интеграционного теста PyIceberg (pytest) |
+| `.gitflic-ci.yaml` | GitFlic CI: сборка + smoke-тест + PyIceberg-тест + публикация в Docker Registry |
 | `plans/` | План реализации |
 
 ## Требования
@@ -76,6 +79,35 @@ pyiceberg --uri http://localhost:8181 list
 ```
 
 Внутри образа для этого есть healthcheck: `curl /v1/config`.
+
+## Интеграционный тест PyIceberg
+
+Проверяет метастор «по-настоящему» — через клиент каталога PyIceberg:
+
+- работа с namespace (создание/список/удаление);
+- создание таблицы со схемой и партиционированием;
+- запись данных (append через REST) и чтение их обратно;
+- перезагрузку таблицы из каталога (проверка персистентности метаданных).
+
+Запуск (собирает тестовый образ и поднимает метастор + тест в Docker):
+
+```bash
+# предварительно нужно собрать образ метастора
+./scripts/build.sh 1.12.0
+
+# запуск теста (поднимает и останавливает весь стек автоматически)
+./scripts/test-pyiceberg.sh
+```
+
+или напрямую через compose:
+
+```bash
+docker compose -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from pyiceberg-test
+```
+
+Тест использует общий named volume, смонтированный в оба контейнера
+(`/var/lib/iceberg`): клиент и сервер работают с одним и тем же локальным
+warehouse (`file:///var/lib/iceberg/warehouse`). После прогона стек и том удаляются.
 
 ## Конфигурация
 
