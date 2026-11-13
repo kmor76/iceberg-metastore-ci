@@ -17,8 +17,11 @@ REST-сервер Iceberg (класс `org.apache.iceberg.rest.RESTCatalogServer
 | `conf/entrypoint.sh` | Запуск `RESTCatalogServer` (конфигурация через env) |
 | `scripts/build.sh` | Локальная сборка образа |
 | `scripts/run.sh` | Локальный запуск с персистентным томом `./data` |
+| `scripts/test-pyiceberg.sh` | Интеграционный тест PyIceberg против метастора (в Docker) |
 | `docker-compose.yml` | Локальный запуск с named volume |
-| `.gitflic-ci.yaml` | GitFlic CI: сборка + smoke-тест + публикация в Docker Registry |
+| `docker-compose.test.yml` | Запуск PyIceberg-теста против метастора (compose) |
+| `tests/pyiceberg/` | Код интеграционного теста PyIceberg (pytest) |
+| `.gitflic-ci.yaml` | GitFlic CI: сборка + smoke-тест + PyIceberg-тест + публикация в Docker Registry |
 | `plans/` | План реализации |
 
 ## Требования
