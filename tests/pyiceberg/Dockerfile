@@ -10,4 +10,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . /tests
 
 ENTRYPOINT ["pytest"]
-CMD ["-v", "tests/"]
+CMD ["-v"]

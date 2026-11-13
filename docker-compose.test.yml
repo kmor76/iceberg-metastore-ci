@@ -46,7 +46,7 @@ services:
     depends_on:
       iceberg-rest:
         condition: service_healthy
-    command: ["-v", "tests/"]
+    command: ["-v"]
 
 volumes:
   iceberg-test-data:
