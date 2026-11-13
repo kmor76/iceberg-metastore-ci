@@ -17,6 +17,7 @@ REST-сервер Iceberg (класс `org.apache.iceberg.rest.RESTCatalogServer
 | `conf/entrypoint.sh` | Запуск `RESTCatalogServer` (конфигурация через env) |
 | `scripts/build.sh` | Локальная сборка образа |
 | `scripts/push.sh` | Публикация собранного образа в Docker Registry GitFlic |
+| `scripts/publish-chart.sh` | Упаковка и публикация Helm chart в OCI-реестр GitFlic |
 | `scripts/run.sh` | Локальный запуск с персистентным томом `./data` |
 | `scripts/test-pyiceberg.sh` | Интеграционный тест PyIceberg против метастора (в Docker) |
 | `docker-compose.yml` | Локальный запуск с named volume |
@@ -266,6 +267,25 @@ helm test iceberg
 Ключевые параметры: `catalog.jdbc.*`, `catalog.s3.*` (endpoint/ключи),
 `catalog.warehouse`, `postgres.enabled`/`postgres.external.host`.
 Подробности — в `charts/iceberg-metastore/README.md`.
+
+### Публикация чарта в OCI-реестр GitFlic
+
+GitFlic хранит Helm-чарты как OCI-артефакты. Упаковка и публикация — скриптом
+`scripts/publish-chart.sh`:
+
+```bash
+# упаковка + публикация в oci://registry.gitflic.ru/helm/project/{owner}/{project}/iceberg-metastore
+GITFLIC_USER=kmor76 GITFLIC_TOKEN=<транспортный токен> ./scripts/publish-chart.sh
+```
+
+Установка прямо из реестра:
+
+```bash
+helm registry login registry.gitflic.ru --username kmor76 --password <токен>
+helm install iceberg \
+  oci://registry.gitflic.ru/helm/project/kmor76/iceberg-metastore-ci/iceberg-metastore \
+  --version 0.1.0 --set catalog.s3.endpoint=... --set catalog.warehouse=...
+```
 
 ## Исходники и лицензия
 
