@@ -11,7 +11,7 @@ data:
   CATALOG_JDBC_USER: {{ .Values.catalog.jdbc.user | quote }}
   # S3-совместимый warehouse через S3FileIO.
   CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
-  CATALOG_S3_ENDPOINT: {{ include "iceberg-metastore.minioEndpoint" . | quote }}
+  CATALOG_S3_ENDPOINT: {{ include "iceberg-metastore.s3Endpoint" . | quote }}
   CATALOG_S3_PATH__STYLE__ACCESS: {{ .Values.catalog.s3.pathStyleAccess | toString | quote }}
   CATALOG_S3_REGION: {{ .Values.catalog.s3.region | quote }}
   # AWS SDK берёт регион из системных настроек/AWS_REGION, если не подхватил s3.region.

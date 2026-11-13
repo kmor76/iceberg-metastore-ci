@@ -247,21 +247,24 @@ CLASSPATH'ом `entrypoint.sh` (`lib/*`). Образ `iceberg-rest:1.12.0` уж�
 ## Развёртывание в Kubernetes (Helm)
 
 В `charts/iceberg-metastore/` — Helm-chart метастора: backend **PostgreSQL**
-(`JdbcCatalog`) и warehouse **MinIO/S3** (S3FileIO). Разворачивает встроенные
-PostgreSQL и MinIO, либо подключается к внешним.
+(`JdbcCatalog`) и **внешнее S3-хранилище** (S3FileIO). MinIO в chart не
+развёртывается — подключается к существующему S3-совместимому хранилищу.
 
 ```bash
 kubectl create secret docker-registry regcred \
   --docker-server=registry.gitflic.ru --docker-username=<логин> --docker-password=<токен>
 
 helm install iceberg charts/iceberg-metastore \
-  --set imagePullSecrets[0].name=regcred
+  --set imagePullSecrets[0].name=regcred \
+  --set catalog.s3.endpoint=https://s3.example.com \
+  --set catalog.s3.accessKeyId=<access> --set catalog.s3.secretAccessKey=<secret> \
+  --set catalog.warehouse=s3://<bucket>/warehouse
 
 helm test iceberg
 ```
 
-Ключевые параметры: `catalog.jdbc.*`, `catalog.s3.*`, `catalog.warehouse`,
-`postgres.enabled`/`postgres.external.host`, `minio.enabled`/`minio.external.endpoint`.
+Ключевые параметры: `catalog.jdbc.*`, `catalog.s3.*` (endpoint/ключи),
+`catalog.warehouse`, `postgres.enabled`/`postgres.external.host`.
 Подробности — в `charts/iceberg-metastore/README.md`.
 
 ## Исходники и лицензия

@@ -26,8 +26,13 @@ validate-helm-chart:
   image: alpine/helm:3.15.4
   script:
     - helm lint charts/iceberg-metastore
-    - helm template iceberg charts/iceberg-metastore > /dev/null
     - helm package charts/iceberg-metastore --destination dist
+    # Рендер с типовыми значениями для внешнего S3 (в values они обязательны).
+    - >-
+      helm template iceberg charts/iceberg-metastore
+      --set catalog.s3.endpoint=https://s3.example.com
+      --set catalog.warehouse=s3://example-bucket/warehouse
+      > /dev/null
   artifacts:
     paths:
       - dist/*.tgz

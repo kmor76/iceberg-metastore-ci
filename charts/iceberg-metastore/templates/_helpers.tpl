@@ -62,13 +62,6 @@ Postgres service name (bundled) — used as JDBC host and as the StatefulSet ser
 {{- end }}
 
 {{/*
-MinIO service name (bundled).
-*/}}
-{{- define "iceberg-metastore.minio.fullname" -}}
-{{- printf "%s-minio" (include "iceberg-metastore.fullname" .) | trunc 63 | trimSuffix "-" -}}
-{{- end }}
-
-{{/*
 JDBC host for the catalog: bundled postgres service, or external host.
 */}}
 {{- define "iceberg-metastore.jdbcHost" -}}
@@ -82,32 +75,23 @@ JDBC host for the catalog: bundled postgres service, or external host.
 {{- end }}
 
 {{/*
-MinIO/S3 bucket name (defaults to release name).
+S3 endpoint for the catalog (external S3 is required — MinIO is not bundled).
 */}}
-{{- define "iceberg-metastore.minioBucket" -}}
-{{- default .Release.Name .Values.minio.bucket | lower -}}
-{{- end -}}
-
-{{/*
-S3 endpoint for the catalog: bundled MinIO service URL, or external endpoint.
-*/}}
-{{- define "iceberg-metastore.minioEndpoint" -}}
-{{- if .Values.minio.enabled -}}
-{{- default (printf "http://%s:9000" (include "iceberg-metastore.minio.fullname" .)) .Values.catalog.s3.endpoint -}}
-{{- else if .Values.catalog.s3.endpoint -}}
+{{- define "iceberg-metastore.s3Endpoint" -}}
+{{- if .Values.catalog.s3.endpoint -}}
 {{- .Values.catalog.s3.endpoint -}}
 {{- else -}}
-{{- fail "minio.enabled=false: set catalog.s3.endpoint" -}}
+{{- fail "outer S3: set catalog.s3.endpoint" -}}
 {{- end -}}
 {{- end }}
 
 {{/*
-Warehouse location (defaults to s3://<bucket>/warehouse).
+Warehouse location (external S3 — user-provided, required).
 */}}
 {{- define "iceberg-metastore.warehouse" -}}
 {{- if .Values.catalog.warehouse -}}
 {{- .Values.catalog.warehouse -}}
 {{- else -}}
-{{- printf "s3://%s/warehouse" (include "iceberg-metastore.minioBucket" .) -}}
+{{- fail "outer S3: set catalog.warehouse" -}}
 {{- end -}}
 {{- end }}

@@ -1,20 +1,26 @@
 # iceberg-metastore
 
 Helm chart для **Apache Iceberg REST Catalog metastore** (`RESTCatalogServer`).
-Backend каталога — **PostgreSQL** (`JdbcCatalog`), warehouse — **S3-совместимое
-хранилище** (по умолчанию встроенный **MinIO**).
-
-Chart может:
-- развернуть встроенные **PostgreSQL** и **MinIO** (StatefulSet + PVC), либо
-- подключиться к существующим БД/S3 (внешний host / endpoint).
+Backend каталога — **PostgreSQL** (`JdbcCatalog`), warehouse — **внешнее
+S3-совместимое объектное хранилище** (S3 / MinIO / SeaweedFS и т. п.).
+MinIO в chart не развёртывается — S3 задаётся параметрами `catalog.s3.*`.
 
 `appVersion` соответствует версии Iceberg, из которой собран образ.
 
 ## Быстрый старт
 
 ```bash
-helm repo add iceberg-metastore gitflic...   # (опционально, если публикуем chart)
-helm install iceberg charts/iceberg-metastore
+# Pull-секрет для приватного реестра GitFlic
+kubectl create secret docker-registry regcred \
+  --docker-server=registry.gitflic.ru --docker-username=<логин> --docker-password=<токен>
+
+helm install iceberg charts/iceberg-metastore \
+  --set imagePullSecrets[0].name=regcred \
+  --set catalog.s3.endpoint=https://s3.example.com \
+  --set catalog.s3.accessKeyId=<access> \
+  --set catalog.s3.secretAccessKey=<secret> \
+  --set catalog.warehouse=s3://<bucket>/warehouse
+
 helm test iceberg
 ```
 
@@ -25,6 +31,8 @@ kubectl port-forward svc/iceberg-iceberg-metastore 8181:8181
 curl http://localhost:8181/v1/config
 ```
 
+> Кластер должен иметь сетевой доступ к вашему S3-хранилищу.
+
 ## Образ
 
 По умолчанию образ берётся из приватного реестра GitFlic:
@@ -33,7 +41,7 @@ curl http://localhost:8181/v1/config
 registry.gitflic.ru/project/kmor76/iceberg-metastore-ci/iceberg-rest:1.12.0
 ```
 
-Реестр приватный — задайте `imagePullSecrets` (секрет типа `dockerconfigjson`):
+Реестр приватный — задайте `imagePullSecrets` (секрет `dockerconfigjson`):
 
 ```bash
 kubectl create secret docker-registry regcred \
@@ -42,43 +50,33 @@ kubectl create secret docker-registry regcred \
   --docker-password=<транспортный токен>
 ```
 
-```yaml
-imagePullSecrets:
-  - name: regcred
-```
-
-## Рабочие параметры
+## Параметры
 
 | Параметр | Описание | По умолчанию |
 |---|---|---|
-| `image.repository` / `image.tag` | Образ мет��стора | GitFlic registry / `1.12.0` |
+| `image.repository` / `image.tag` | Образ метастора | GitFlic registry / `1.12.0` |
 | `replicaCount` | Реплик метастора | `1` |
 | `service.port` | Порт REST-сервиса | `8181` |
 | `catalog.jdbc.database/user/password` | Доступ к PostgreSQL | `iceberg` |
-| `catalog.warehouse` | Локация warehouse (пусто → `s3://<release>/warehouse`) | `""` |
-| `catalog.s3.endpoint` | S3 endpoint (пусто + `minio.enabled=true` → встроенный MinIO) | `""` |
+| `catalog.s3.endpoint` | Эндпоинт внешнего S3 (**обязателен**) | `""` |
 | `catalog.s3.accessKeyId/secretAccessKey` | Ключи S3 | `minioadmin` |
 | `catalog.s3.pathStyleAccess` / `region` | Path-style и регион | `true` / `us-east-1` |
-| `catalog.credentialsSecret` | Использовать готовый Secret (ключи `jdbc-password`, `s3-access-key-id`, `s3-secret-access-key`) | `""` |
+| `catalog.warehouse` | URL бакета warehouse (**обязателен**) | `""` |
+| `catalog.credentialsSecret` | Готовый Secret (ключи `jdbc-password`, `s3-access-key-id`, `s3-secret-access-key`) | `""` |
 | `catalog.extraProperties` | Доп. свойства каталога → `CATALOG_*` | `{}` |
-| `postgres.enabled` | Вс��роенный PostgreSQL | `true` |
+| `postgres.enabled` | Встроенный PostgreSQL | `true` |
 | `postgres.external.host` | Внешний PostgreSQL (если `enabled=false`) | `""` |
-| `minio.enabled` | Встроенный MinIO | `true` |
-| `minio.image` / `minio.mcImage` | Образы MinIO и mc | quay.io |
-| `minio.external.endpoint` | Внешний S3 (если `enabled=false`) | `""` |
-| `minio.storage.size` / `postgres.storage.size` | Размер PVC | `10Gi` |
+| `postgres.storage.size` / `storageClass` | Размер/класс PVC | `10Gi` / `""` |
 | `imagePullSecrets` | Секрет pull из приватного реестра | `[]` |
 
-### Подключение внешних PostgreSQL / S3
+### Пример: внешние PostgreSQL и S3
 
 ```yaml
 postgres:
   enabled: false
   external:
-    host: mydb.example.com
+    host: db.example.com
     port: 5432
-minio:
-  enabled: false
 catalog:
   jdbc:
     database: iceberg
@@ -96,9 +94,7 @@ catalog:
 ## Примечания
 
 - **Регион S3**: серверный `S3FileIO` берёт регион и из свойства `s3.region`, и из
-  `AWS_REGION` (chart задаёт оба). Без этого AWS SDK может не найти регион.
-- **Warehouse**: данные таблиц пишутся и сервером, и клиентами в объектное
-  хранилище. Для доступа клиентов (Spark/PyIceberg/Trino) S3-конфигурация
-  задаётся на стороне клиента либо приходит через `/v1/config`, если сервер
-  настроен на выдачу storage-credentials.
-- Файлы чарта: `charts/iceberg-metastore/`; обратные полные шаблоны в подкаталоге `templates/`.
+  env `AWS_REGION` (chart задаёт оба). Без этого AWS SDK может не найти регион.
+- **Warehouse**: бакет должен существовать. Данные таблиц пишутся и сервером,
+  и клиентами в объектное хранилище; S3-конфигурация клиентов (Spark/PyIceberg/
+  Trino) задаётся на их стороне либо приходит через `/v1/config`.

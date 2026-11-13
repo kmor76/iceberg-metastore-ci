@@ -50,11 +50,12 @@ catalog:
     database: iceberg
     user: iceberg
     password: iceberg
-  # S3-совместимый warehouse (используется и сервером, и клиентами).
-  # Если поле пусто и minio.enabled=true — подставляется s3://<bucket>/warehouse.
+  # S3-совместимый warehouse (внешнее объектное хранилище: S3/MinIO/SeaweedFS/...).
+  # Обязателен, например: s3://my-bucket/warehouse
   warehouse: ""
   s3:
-    # Если пусто и minio.enabled=true — подставляется http://<release>-minio:9000.
+    # Эндпоинт внешнего S3. Обязателен (MinIO в chart не разворачивается),
+    # например https://s3.example.com или http://minio:9000
     endpoint: ""
     accessKeyId: minioadmin
     secretAccessKey: minioadmin
@@ -79,24 +80,6 @@ postgres:
   external:
     host: ""
     port: 5432
-
-# -- Встроенный MinIO (S3-совместимый warehouse).
-#    Выключите (enabled=false) и задайте catalog.s3.endpoint / minio.external для внешнего S3.
-minio:
-  enabled: true
-  image: quay.io/minio/minio:RELEASE.2024-12-18T13-15-44Z
-  imagePullPolicy: IfNotPresent
-  # Зеркало того же API (mc) — используется для создания бакета (post-install Job).
-  mcImage: quay.io/minio/mc:RELEASE.2024-12-18T13-15-44Z
-  # Имя бакета создания. Пусто -> имя релиза. Warehouse вырастет из него.
-  bucket: ""
-  storage:
-    size: 10Gi
-    storageClass: ""
-  resources: {}
-  # Используется когда minio.enabled=false (креды при этом берутся из catalog.s3.*):
-  external:
-    endpoint: ""
 
 # -- Учётная запись сервиса.
 serviceAccount:
