@@ -14,6 +14,10 @@ stages:
 variables:
   ICEBERG_VERSION: "1.12.0"
   IMAGE_NAME: "iceberg-rest"
+  # Отключение кэша Docker: установите DOCKER_NO_CACHE=1 в переменных
+  # проекта/пайплайна GitFlic, чтобы docker build пересобирал все слои
+  # заново. По умолчанию кэш включён.
+  DOCKER_NO_CACHE: "0"
 
 build-and-publish:
   stage: build
@@ -27,9 +31,16 @@ build-and-publish:
     DOCKER_TLS_CERTDIR: ""
   script:
     - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+    # Флаг отключения кэша Docker вычисляется один раз (DOCKER_NO_CACHE=1).
+    - >-
+      if [ "$DOCKER_NO_CACHE" = "1" ]; then
+        export NO_CACHE_ARGS="--no-cache";
+      else
+        export NO_CACHE_ARGS="";
+      fi
     # 1. Сборка из исходников apache/iceberg (tag apache-iceberg-{ICEBERG_VERSION})
     - >-
-      docker build
+      docker build $NO_CACHE_ARGS
       --build-arg ICEBERG_VERSION="$ICEBERG_VERSION"
       --build-arg ICEBERG_GIT_REF="apache-iceberg-$ICEBERG_VERSION"
       -t "$CI_REGISTRY_IMAGE/$IMAGE_NAME:$CI_COMMIT_SHA"
@@ -47,6 +58,10 @@ build-and-publish:
     - docker rm -f iceberg-smoke
     # 3. Интеграционный тест PyIceberg: настоящий клиент каталога против метастора
     - docker tag "$CI_REGISTRY_IMAGE/$IMAGE_NAME:$CI_COMMIT_SHA" "iceberg-rest:${ICEBERG_VERSION}"
+    - >-
+      if [ "$DOCKER_NO_CACHE" = "1" ]; then
+        docker compose -f docker-compose.test.yml build --no-cache;
+      fi
     - docker compose -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from pyiceberg-test
     - docker compose -f docker-compose.test.yml down -v --remove-orphans
     # 4. Публикация в Docker Registry проекта GitFlic

@@ -65,6 +65,14 @@ REST-сервер Iceberg (класс `org.apache.iceberg.rest.RESTCatalogServer
 docker compose up --build
 ```
 
+Чтобы **не использовать кэш Docker** (пересобрать все слои заново),
+добавьте флаг `--no-cache` или задайте переменную `NO_CACHE=1`:
+
+```bash
+./scripts/build.sh --no-cache 1.12.0
+NO_CACHE=1 ./scripts/build.sh 1.12.0
+```
+
 Проверка работоспособности:
 
 ```bash
@@ -97,6 +105,9 @@ pyiceberg --uri http://localhost:8181 list
 
 # запуск теста (поднимает и останавливает весь стек автоматически)
 ./scripts/test-pyiceberg.sh
+
+# то же, но без кэша Docker при сборке образов
+./scripts/test-pyiceberg.sh --no-cache
 ```
 
 или напрямую через compose:
