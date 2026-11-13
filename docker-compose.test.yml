@@ -1,0 +1,52 @@
+# Запуск PyIceberg-интеграционного теста против Iceberg REST метастора.
+#
+# Использование:
+#   docker compose -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from pyiceberg-test
+#
+# Структура:
+#   - iceberg-rest:  метастор (уже собранный образ iceberg-rest:1.12.0).
+#   - pyiceberg-test: тестовый контейнер (собирается из ./tests/pyiceberg),
+#     запускается после того, как метастор стал healthy, и завершает стек.
+#
+# Общий named volume iceberg-test-data монтируется в оба контейнера в одно и
+# то же место (/var/lib/iceberg), чтобы клиент PyIceberg и сервер работали
+# с одним и тем же локальным warehouse (file://) и одним файлом метаданных SQLite.
+
+name: iceberg-rest-pyiceberg-test
+
+services:
+  iceberg-rest:
+    image: iceberg-rest:1.12.0
+    environment:
+      CATALOG_CATALOG__IMPL: org.apache.iceberg.jdbc.JdbcCatalog
+      CATALOG_URI: jdbc:sqlite:/var/lib/iceberg/catalog.db?journal_mode=WAL
+      CATALOG_JDBC_USER: user
+      CATALOG_JDBC_PASSWORD: password
+      CATALOG_WAREHOUSE: file:///var/lib/iceberg/warehouse
+      CATALOG_REST_PORT: 8181
+      REST_PORT: 8181
+    volumes:
+      - iceberg-test-data:/var/lib/iceberg
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "-s", "http://localhost:8181/v1/config"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  pyiceberg-test:
+    build:
+      context: ./tests/pyiceberg
+    environment:
+      REST_CATALOG_URI: http://iceberg-rest:8181
+      REST_CATALOG_WAREHOUSE: file:///var/lib/iceberg/warehouse
+      REST_CATALOG_NAME: rest_backend
+    volumes:
+      - iceberg-test-data:/var/lib/iceberg
+    depends_on:
+      iceberg-rest:
+        condition: service_healthy
+    command: ["-v", "tests/"]
+
+volumes:
+  iceberg-test-data:
