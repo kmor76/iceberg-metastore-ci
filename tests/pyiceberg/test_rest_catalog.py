@@ -37,12 +37,23 @@ PARTITION_SPEC = PartitionSpec(
     )
 )
 
-DATA = pa.table(
-    {
-        "event_id": pa.array([1, 2, 3], type=pa.int64()),
-        "event_type": pa.array(["click", "click", "view"], type=pa.string()),
-        "payload": pa.array(["a", "b", None], type=pa.string()),
-    }
+# event_id/event_type объявлены required в схеме таблицы, поэтому в PyArrow
+# эти колонки должны быть non-nullable (nullable == optional).
+_ARROW_SCHEMA = pa.schema(
+    [
+        pa.field("event_id", pa.int64(), nullable=False),
+        pa.field("event_type", pa.string(), nullable=False),
+        pa.field("payload", pa.string(), nullable=True),
+    ]
+)
+
+DATA = pa.Table.from_arrays(
+    [
+        pa.array([1, 2, 3], type=pa.int64()),
+        pa.array(["click", "click", "view"], type=pa.string()),
+        pa.array(["a", "b", None], type=pa.string()),
+    ],
+    schema=_ARROW_SCHEMA,
 )
 
 
