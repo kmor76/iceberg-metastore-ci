@@ -1,0 +1,21 @@
+Iceberg REST metastore {{ .Chart.AppVersion }} deployed.
+
+Next steps:
+  kubectl get svc {{ include "iceberg-metastore.fullname" . }}
+  kubectl port-forward svc/{{ include "iceberg-metastore.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+  curl http://localhost:{{ .Values.service.port }}/v1/config
+
+End-to-end check (helm test):
+  helm test {{ .Release.Name }}
+
+Deployed alongside (if not disabled in values):
+  - PostgreSQL StatefulSet {{ include "iceberg-metastore.postgres.fullname" . }}
+  - MinIO StatefulSet {{ include "iceberg-metastore.minio.fullname" . }}
+
+Credentials Secret: {{ include "iceberg-metastore.credentialsSecret" . }}
+  keys: jdbc-password, s3-access-key-id, s3-secret-access-key
+
+Warehouse: {{ include "iceberg-metastore.warehouse" . }}
+
+For production: set postgres.enabled=false / minio.enabled=false to use external
+PostgreSQL and S3, and pull via an imagePullSecret (see imagePullSecrets).

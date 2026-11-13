@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "iceberg-metastore.fullname" . }}
+  labels:
+    {{- include "iceberg-metastore.labels" . | nindent 4 }}
+data:
+  # Каталог с бэкендом JDBC (PostgreSQL) — свойство catalog-impl.
+  CATALOG_CATALOG__IMPL: org.apache.iceberg.jdbc.JdbcCatalog
+  CATALOG_URI: {{ printf "jdbc:postgresql://%s:%s/%s" (include "iceberg-metastore.jdbcHost" .) (toString .Values.catalog.jdbc.port) .Values.catalog.jdbc.database | quote }}
+  CATALOG_JDBC_USER: {{ .Values.catalog.jdbc.user | quote }}
+  # S3-совместимый warehouse через S3FileIO.
+  CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+  CATALOG_S3_ENDPOINT: {{ include "iceberg-metastore.minioEndpoint" . | quote }}
+  CATALOG_S3_PATH__STYLE__ACCESS: {{ .Values.catalog.s3.pathStyleAccess | toString | quote }}
+  CATALOG_S3_REGION: {{ .Values.catalog.s3.region | quote }}
+  # AWS SDK берёт регион из системных настроек/AWS_REGION, если не подхватил s3.region.
+  AWS_REGION: {{ .Values.catalog.s3.region | quote }}
+  CATALOG_WAREHOUSE: {{ include "iceberg-metastore.warehouse" . | quote }}
+  # Порт REST-сервера.
+  CATALOG_REST_PORT: {{ .Values.service.port | toString | quote }}
+  REST_PORT: {{ .Values.service.port | toString | quote }}
+  {{- range $k, $v := .Values.catalog.extraProperties }}
+  CATALOG_{{ upper (replace "-" "__" (replace "." "_" $k)) }}: {{ $v | quote }}
+  {{- end }}

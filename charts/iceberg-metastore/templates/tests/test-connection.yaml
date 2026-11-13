@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: "{{ include "iceberg-metastore.fullname" . }}-test"
+  labels:
+    {{- include "iceberg-metastore.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+spec:
+  restartPolicy: Never
+  containers:
+    - name: curl
+      image: curlimages/curl:8.5.0
+      command: ["sh", "-c"]
+      args:
+        - >-
+          for i in $(seq 1 15); do
+            if curl -fs http://{{ include "iceberg-metastore.fullname" . }}:{{ .Values.service.port }}/v1/config >/dev/null; then
+              echo "OK: rest catalog /v1/config reachable";
+              exit 0;
+            fi;
+            sleep 3;
+          done;
+          echo "FAIL: /v1/config not reachable"; exit 1
