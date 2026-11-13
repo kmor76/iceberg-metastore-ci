@@ -18,6 +18,7 @@ ARG ICEBERG_VERSION=1.12.0
 ARG ICEBERG_GIT_REF=apache-iceberg-1.12.0
 ARG ICEBERG_SRC_URL=https://github.com/apache/iceberg.git
 ARG REST_PORT=8181
+ARG PG_JDBC_VERSION=42.7.4
 
 ###############################################################################
 # Stage 1: builder
@@ -72,6 +73,15 @@ WORKDIR /usr/lib/iceberg-rest
 
 COPY --from=builder --chown=iceberg:iceberg /dist/iceberg-rest-server.jar /usr/lib/iceberg-rest/iceberg-rest-server.jar
 COPY --chown=iceberg:iceberg conf/entrypoint.sh /usr/lib/iceberg-rest/entrypoint.sh
+
+# JDBC-драйвер PostgreSQL для бэкенда JdbcCatalog (в shadow-jar его нет).
+# Кладётся в lib/, откуда подхватывается CLASSPATH'ом entrypoint'а.
+ARG PG_JDBC_VERSION
+RUN set -xeu && \
+    mkdir -p /usr/lib/iceberg-rest/lib && \
+    curl -fsSL -o /usr/lib/iceberg-rest/lib/postgresql.jar \
+      "https://repo1.maven.org/maven2/org/postgresql/postgresql/${PG_JDBC_VERSION}/postgresql-${PG_JDBC_VERSION}.jar" && \
+    chown -R iceberg:iceberg /usr/lib/iceberg-rest/lib
 
 # --- Конфигурация бэкенда метастора: JDBC (SQLite-файл) ---
 # CATALOG_* => свойства каталога (CATALOG_ срезается, _ -> '.', __ -> '-', нижний регистр).
