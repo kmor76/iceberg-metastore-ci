@@ -54,6 +54,18 @@ docker-compose: `postgres:16` + `minio` + метастор с env:
 - валидность свойства `io-impl` для серверного FileIO;
 - передача S3-кредов клиентам через `/v1/config` (storage-контракт REST).
 
+### Результаты валидации (выполнено)
+Стек postgres:16 + SeaweedFS (S3-совместимый, т.к. MinIO/quay/dh-mirror образы
+недоступны в этом окружении) + обновлённый `iceberg-rest:1.12.0`:
+- Сервер стартует с `JdbcCatalog` + `S3FileIO`, драйвер PostgreSQL загружается.
+- POST `/v1/namespaces` → 200, локация `s3://.../warehouse/ns1`.
+- POST таблица → 200; метаданные записаны в S3
+  (`.../events/metadata/00000-....metadata.json`), в Postgres авто-созданы
+  `iceberg_tables` и `iceberg_namespace_properties`.
+- **Важно:** регион для S3FileIO должен задаваться и свойством `s3.region`,
+  и env `AWS_REGION` (только `s3.region` AWS SDK не подхватил). В chart
+  задаём оба.
+
 ### Этап 2 — Структура chart `charts/iceberg-metastore/`
 ```
 Chart.yaml / values.yaml / .helmignore / README.md
