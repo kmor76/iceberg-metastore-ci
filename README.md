@@ -16,6 +16,7 @@ REST-сервер Iceberg (класс `org.apache.iceberg.rest.RESTCatalogServer
 | `Dockerfile` | Многостадийная сборка: `builder` (Gradle-компиляция Iceberg) → `runtime` (JRE + jar сервера) |
 | `conf/entrypoint.sh` | Запуск `RESTCatalogServer` (конфигурация через env) |
 | `scripts/build.sh` | Локальная сборка образа |
+| `scripts/push.sh` | Публикация собранного образа в Docker Registry GitFlic |
 | `scripts/run.sh` | Локальный запуск с персистентным томом `./data` |
 | `scripts/test-pyiceberg.sh` | Интеграционный тест PyIceberg против метастора (в Docker) |
 | `docker-compose.yml` | Локальный запуск с named volume |
@@ -119,6 +120,46 @@ docker compose -f docker-compose.test.yml up --build --abort-on-container-exit -
 Тест использует общий named volume, смонтированный в оба контейнера
 (`/var/lib/iceberg`): клиент и сервер работают с одним и тем же локальным
 warehouse (`file:///var/lib/iceberg/warehouse`). После прогона стек и том удаляются.
+
+## Публикация в Docker Registry GitFlic
+
+Загружает собранный образ в реестр GitFlic. По умолчанию публикует на уровне
+проекта:
+
+```
+registry.gitflic.ru/project/{owner}/{project}/iceberg-rest:1.12.0
+```
+
+```bash
+# собрать образ, затем опубликовать
+./scripts/build.sh 1.12.0
+./scripts/push.sh 1.12.0
+```
+
+При первом запуске скрипт выполнит `docker login registry.gitflic.ru`
+(логин аккаунта и **транспортный токен** вместо пароля). Либо передайте
+учётные данные заранее:
+
+```bash
+GITFLIC_USER="kmor76" GITFLIC_TOKEN="<транспортный токен>" ./scripts/push.sh 1.12.0
+```
+
+Полезные флаги и переменные:
+
+| Флаг / переменная | Описание |
+|---|---|
+| `--no-login` | Пропустить `docker login` (если уже залогинены) |
+| `--latest` | Дополнительно опубликовать тег `:latest` |
+| `GITFLIC_LEVEL` | `project` (по умолчанию), `company` или `instance` |
+| `GITFLIC_COMPANY` | `companyAlias` при `GITFLIC_LEVEL=company` |
+| `GITFLIC_OWNER` / `GITFLIC_PROJECT` | Переопределить owner/project (по умолчанию из `git remote`) |
+| `GITFLIC_REGISTRY` | Адрес реестра (по умолчанию `registry.gitflic.ru`) |
+
+Пример публикации с тегом `latest`:
+
+```bash
+./scripts/push.sh --latest 1.12.0
+```
 
 ## Конфигурация
 
