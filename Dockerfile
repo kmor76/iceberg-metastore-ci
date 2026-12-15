@@ -42,10 +42,14 @@ WORKDIR /src/iceberg
 
 # Собираем только REST-сервер (shadow jar). Тесты пропускаем:
 # они требуют запуска Docker-контейнеров внутри сборки.
+# Maven Central иногда отвечает 429 (rate limit) на общих раннерах —
+# включаем повторы с экспоненциальным backoff.
 RUN ./gradlew :iceberg-open-api:shadowJar \
       --no-daemon \
       --console=plain \
       --max-workers=2 \
+      -Dorg.gradle.internal.repository.max.tentatives=5 \
+      -Dorg.gradle.internal.repository.initial.backoff=2000 \
       -x test -x integrationTest
 
 # Копируем собранный shadow jar как единый runtime-артефакт сервера.
