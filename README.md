@@ -1,8 +1,10 @@
 # iceberg-metastore-ci
 
+[![CI](https://github.com/kmor76/iceberg-metastore-ci/actions/workflows/ci.yml/badge.svg)](https://github.com/kmor76/iceberg-metastore-ci/actions/workflows/ci.yml)
+
 Сборка **Apache Iceberg REST Catalog (метастор)** из исходников `apache/iceberg`
 **внутри Docker-контейнера** с последующей публикацией готового образа в
-Docker Registry GitFlic через GitFlic CI.
+GitHub Container Registry (GHCR) через GitHub Actions.
 
 REST-сервер Iceberg (класс `org.apache.iceberg.rest.RESTCatalogServer`) — это
 «обёртка» над бэкенд-каталогом. В данной конфигурации бэкендом метаданных
@@ -16,15 +18,15 @@ REST-сервер Iceberg (класс `org.apache.iceberg.rest.RESTCatalogServer
 | `Dockerfile` | Многостадийная сборка: `builder` (Gradle-компиляция Iceberg) → `runtime` (JRE + jar сервера) |
 | `conf/entrypoint.sh` | Запуск `RESTCatalogServer` (конфигурация через env) |
 | `scripts/build.sh` | Локальная сборка образа |
-| `scripts/push.sh` | Публикация собранного образа в Docker Registry GitFlic |
-| `scripts/publish-chart.sh` | Упаковка и публикация Helm chart в OCI-реестр GitFlic |
+| `scripts/push.sh` | Публикация собранного образа в GitHub Container Registry |
+| `scripts/publish-chart.sh` | Упаковка и публикация Helm chart в OCI-реестр GHCR |
 | `scripts/run.sh` | Локальный запуск с персистентным томом `./data` |
 | `scripts/test-pyiceberg.sh` | Интеграционный тест PyIceberg против метастора (в Docker) |
 | `docker-compose.yml` | Локальный запуск с named volume |
 | `docker-compose.test.yml` | Запуск PyIceberg-теста против метастора (compose) |
 | `tests/pyiceberg/` | Код интеграционного теста PyIceberg (pytest) |
 | `charts/iceberg-metastore/` | Helm chart: метастор в Kubernetes (PostgreSQL + MinIO/S3) |
-| `.gitflic-ci.yaml` | GitFlic CI: helm-lint + сборка + smoke-тест + PyIceberg-тест + публикация в Docker Registry |
+| `.github/workflows/ci.yml` | GitHub Actions: helm-lint + сборка + smoke-тест + PyIceberg-тест + публикация в GHCR |
 | `plans/` | План реализации |
 
 ## Требования
@@ -123,13 +125,12 @@ docker compose -f docker-compose.test.yml up --build --abort-on-container-exit -
 (`/var/lib/iceberg`): клиент и сервер работают с одним и тем же локальным
 warehouse (`file:///var/lib/iceberg/warehouse`). После прогона стек и том удаляются.
 
-## Публикация в Docker Registry GitFlic
+## Публикация в GitHub Container Registry (GHCR)
 
-Загружает собранный образ в реестр GitFlic. По умолчанию публикует на уровне
-проекта:
+Загружает собранный образ в GHCR. Owner/repo берутся из `git remote`:
 
 ```
-registry.gitflic.ru/project/{owner}/{project}/iceberg-rest:1.12.0
+ghcr.io/{owner}/{repo}/iceberg-rest:1.12.0
 ```
 
 ```bash
@@ -138,12 +139,17 @@ registry.gitflic.ru/project/{owner}/{project}/iceberg-rest:1.12.0
 ./scripts/push.sh 1.12.0
 ```
 
-При первом запуске скрипт выполнит `docker login registry.gitflic.ru`
-(логин аккаунта и **транспортный токен** вместо пароля). Либо передайте
-учётные данные заранее:
+Скрипт выполняет `docker login ghcr.io` токеном `gh` CLI. Чтобы этим токеном
+можно было публиковать пакеты, один раз выдайте ему scope `write:packages`:
 
 ```bash
-GITFLIC_USER="kmor76" GITFLIC_TOKEN="<транспортный токен>" ./scripts/push.sh 1.12.0
+gh auth refresh --scopes write:packages
+```
+
+Либо передайте personal access token явно:
+
+```bash
+GHCR_USER="kmor76" GHCR_TOKEN="<PAT со scope write:packages>" ./scripts/push.sh 1.12.0
 ```
 
 Полезные флаги и переменные:
@@ -152,10 +158,9 @@ GITFLIC_USER="kmor76" GITFLIC_TOKEN="<транспортный токен>" ./sc
 |---|---|
 | `--no-login` | Пропустить `docker login` (если уже залогинены) |
 | `--latest` | Дополнительно опубликовать тег `:latest` |
-| `GITFLIC_LEVEL` | `project` (по умолчанию), `company` или `instance` |
-| `GITFLIC_COMPANY` | `companyAlias` при `GITFLIC_LEVEL=company` |
-| `GITFLIC_OWNER` / `GITFLIC_PROJECT` | Переопределить owner/project (по умолчанию из `git remote`) |
-| `GITFLIC_REGISTRY` | Адрес реестра (по умолчанию `registry.gitflic.ru`) |
+| `REGISTRY` | Адрес реестра (по умолчанию `ghcr.io`) |
+| `IMAGE_OWNER` / `IMAGE_REPO` | Переопределить owner/repo (по умолчанию из `git remote`) |
+| `GHCR_USER` / `GHCR_TOKEN` | Учётные данные вместо токена `gh` CLI |
 
 Пример публикации с тегом `latest`:
 
@@ -216,20 +221,22 @@ docker run -d --name iceberg-rest \
   iceberg-rest:1.12.0
 ```
 
-## CI/CD (GitFlic)
+## CI/CD (GitHub Actions)
 
-Пайплайн `.gitflic-ci.yaml`:
+Пайплайн `.github/workflows/ci.yml`:
 
-0. стage `validate`: `helm lint` / `helm template` / `helm package` Helm-chart;
-1. `docker build` из исходников (в образе `docker:latest` + `docker:dind`);
+0. job `helm`: `helm lint` / `helm template` / `helm package` Helm-chart;
+1. job `image`: `docker build` из исходников (buildx + кэш GitHub Actions);
 2. smoke-тест: запуск собранного образа и проверка `GET /v1/config`;
 3. интеграционный тест PyIceberg (compose, `docker-compose.test.yml`);
-4. `docker push` в реестр проекта:
-   `registry.gitflic.ru/project/{owner}/{project}/iceberg-rest:{1.12.0,latest}`.
+4. `docker push` в GHCR (только для push в `master` и тегов `v*`, не для PR):
+   `ghcr.io/{owner}/{repo}/iceberg-rest:{1.12.0,latest}`;
+5. job `chart-publish` (только для тегов `v*`): публикация чарта в
+   `oci://ghcr.io/{owner}/charts`.
 
-Требуется агент с Docker-runner (`docker.privileged=true`). Логин в реестр
-выполняется предопределёнными переменными `CI_REGISTRY_USER` /
-`CI_REGISTRY_PASSWORD` (транспортный токен). См. комментарии в `.gitflic-ci.yaml`.
+Логин в GHCR выполняется встроенным `GITHUB_TOKEN` (`permissions: packages: write`),
+дополнительные секреты не нужны. Ручной запуск — `workflow_dispatch` с опцией
+`no_cache` (пересборка без кэша Docker).
 
 ## Переход на внешний PostgreSQL
 
@@ -253,7 +260,7 @@ CLASSPATH'ом `entrypoint.sh` (`lib/*`). Образ `iceberg-rest:1.12.0` уж�
 
 ```bash
 kubectl create secret docker-registry regcred \
-  --docker-server=registry.gitflic.ru --docker-username=<логин> --docker-password=<токен>
+  --docker-server=ghcr.io --docker-username=<логин> --docker-password=<PAT>
 
 helm install iceberg charts/iceberg-metastore \
   --set imagePullSecrets[0].name=regcred \
@@ -268,22 +275,23 @@ helm test iceberg
 `catalog.warehouse`, `postgres.enabled`/`postgres.external.host`.
 Подробности — в `charts/iceberg-metastore/README.md`.
 
-### Публикация чарта в OCI-реестр GitFlic
+### Публикация чарта в OCI-реестр GHCR
 
-GitFlic хранит Helm-чарты как OCI-артефакты. Упаковка и публикация — скриптом
-`scripts/publish-chart.sh`:
+GitHub хранит Helm-чарты как OCI-артефакты в GHCR. Упаковка и публикация —
+скриптом `scripts/publish-chart.sh`:
 
 ```bash
-# упаковка + публикация в oci://registry.gitflic.ru/helm/project/{owner}/{project}/iceberg-metastore
-GITFLIC_USER=kmor76 GITFLIC_TOKEN=<транспортный токен> ./scripts/publish-chart.sh
+# упаковка + публикация в oci://ghcr.io/{owner}/charts/iceberg-metastore
+gh auth refresh --scopes write:packages
+./scripts/publish-chart.sh
 ```
 
 Установка прямо из реестра:
 
 ```bash
-helm registry login registry.gitflic.ru --username kmor76 --password <токен>
+helm registry login ghcr.io --username kmor76 --password <PAT>
 helm install iceberg \
-  oci://registry.gitflic.ru/helm/project/kmor76/iceberg-metastore-ci/iceberg-metastore \
+  oci://ghcr.io/kmor76/charts/iceberg-metastore \
   --version 0.1.0 --set catalog.s3.endpoint=... --set catalog.warehouse=...
 ```
 

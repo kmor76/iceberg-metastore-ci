@@ -20,6 +20,8 @@ keywords:
   - minio
   - lakehouse
 
-home: https://gitflic.ru/kmor76/iceberg-metastore-ci
+home: https://github.com/kmor76/iceberg-metastore-ci
+sources:
+  - https://github.com/kmor76/iceberg-metastore-ci
 maintainers:
   - name: kmor76

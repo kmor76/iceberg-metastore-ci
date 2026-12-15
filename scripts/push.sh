@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Публикация собранного образа Iceberg REST Metastore в Docker Registry GitFlic.
+# Публикация собранного образа Iceberg REST Metastore в GitHub Container
+# Registry (GHCR).
 #
 # Использование:
 #   ./scripts/push.sh [--no-login] [--latest] [версия]
@@ -10,26 +11,26 @@
 #   ./scripts/push.sh --latest 1.12.0
 #
 # Шаги:
-#   1. docker login (интерактивно — логин + транспортный токен, либо
-#      через GITFLIC_USER/GITFLIC_TOKEN); пропускается с флагом --no-login;
-#   2. docker tag локального образа iceberg-rest:<версия> в реестр GitFlic;
+#   1. docker login ghcr.io (токен из gh CLI либо GHCR_USER/GHCR_TOKEN);
+#      пропускается с флагом --no-login;
+#   2. docker tag локального образа iceberg-rest:<версия> в GHCR;
 #   3. docker push (и тега :latest с флагом --latest).
 #
-# Уровень реестра (куда публикуем):
-#   project  → registry.gitflic.ru/project/{owner}/{project}/image:tag  (по умолчанию)
-#   company  → registry.gitflic.ru/company/{company}/image:tag
-#   instance → registry.gitflic.ru/image:tag
+# Куда публикуем (по умолчанию — из git remote):
+#   ghcr.io/{owner}/{repo}/iceberg-rest:tag
 #
 # Переменные окружения:
-#   VERSION            — версия/тег (по умолчанию из аргумента или 1.12.0)
-#   GITFLIC_REGISTRY   — адрес реестра (по умолчанию registry.gitflic.ru)
-#   GITFLIC_LEVEL      — project | company | instance (по умолчанию project)
-#   GITFLIC_OWNER      — ownerAlias проекта (по умолчанию из git remote)
-#   GITFLIC_PROJECT    — projectAlias (по умолчанию из git remote)
-#   GITFLIC_COMPANY    — companyAlias (обязателен при GITFLIC_LEVEL=company)
-#   GITFLIC_USER       — логин для docker login (если задан с GITFLIC_TOKEN)
-#   GITFLIC_TOKEN      — транспортный токен (вместо пароля)
-#   PUSH_LATEST        — "1" — дополнительно опубликовать тег :latest
+#   VERSION        — версия/тег (по умолчанию из аргумента или 1.12.0)
+#   IMAGE_NAME     — имя образа (по умолчанию iceberg-rest)
+#   REGISTRY       — реестр (по умолчанию ghcr.io)
+#   IMAGE_OWNER    — владелец пакета (по умолчанию из git remote)
+#   IMAGE_REPO     — репозиторий (по умолчанию из git remote)
+#   GHCR_USER      — логин для docker login (вместе с GHCR_TOKEN)
+#   GHCR_TOKEN     — personal access token (classic) со scope write:packages
+#   PUSH_LATEST    — "1" — дополнительно опубликовать тег :latest
+#
+# Для локальной публикации подойдёт токен gh CLI, но ему нужен scope
+# write:packages:  gh auth refresh --scopes write:packages
 #
 # Требуется предварительно собранный образ:
 #   ./scripts/build.sh 1.12.0
@@ -38,8 +39,7 @@ set -euo pipefail
 
 VERSION="${VERSION:-1.12.0}"
 IMAGE_NAME="${IMAGE_NAME:-iceberg-rest}"
-GITFLIC_REGISTRY="${GITFLIC_REGISTRY:-registry.gitflic.ru}"
-GITFLIC_LEVEL="${GITFLIC_LEVEL:-project}"
+REGISTRY="${REGISTRY:-ghcr.io}"
 
 NO_LOGIN=0
 PUSH_LATEST="${PUSH_LATEST:-0}"
@@ -57,48 +57,26 @@ REPO_ROOT="$(dirname "${SCRIPT_DIR}")"
 
 cd "${REPO_ROOT}"
 
-# --- Определяем owner/project из git remote, если не заданы явно -------------
-if [ -z "${GITFLIC_OWNER:-}" ] || [ -z "${GITFLIC_PROJECT:-}" ]; then
-  REMOTE_URL="$(git config --get remote.origin.url || true)"
+# --- Определяем owner/repo из git remote, если не заданы явно ----------------
+if [ -z "${IMAGE_OWNER:-}" ] || [ -z "${IMAGE_REPO:-}" ]; then
+  REMOTE_URL="$(git config --get remote.origin.url 2>/dev/null \
+    || git config --get remote.github.url 2>/dev/null || true)"
   REMOTE_PATH="${REMOTE_URL%.git}"
   case "${REMOTE_PATH}" in
     *://*) REMOTE_PATH="${REMOTE_PATH#*://}"; REMOTE_PATH="${REMOTE_PATH#*/}" ;;
     *:*@*|*@*:*) REMOTE_PATH="${REMOTE_PATH##*:}" ;;
   esac
-  GITFLIC_OWNER="${GITFLIC_OWNER:-${REMOTE_PATH%%/*}}"
-  GITFLIC_PROJECT="${GITFLIC_PROJECT:-${REMOTE_PATH#*/}}"
+  IMAGE_OWNER="${IMAGE_OWNER:-${REMOTE_PATH%%/*}}"
+  IMAGE_REPO="${IMAGE_REPO:-${REMOTE_PATH#*/}}"
 fi
 
-if [ -z "${GITFLIC_OWNER:-}" ] || [ -z "${GITFLIC_PROJECT:-}" ]; then
-  echo "ERROR: не удалось определить owner/project из git remote." >&2
-  echo "       Задайте GITFLIC_OWNER и GITFLIC_PROJECT явно." >&2
+if [ -z "${IMAGE_OWNER:-}" ] || [ -z "${IMAGE_REPO:-}" ]; then
+  echo "ERROR: не удалось определить owner/repo из git remote." >&2
+  echo "       Задайте IMAGE_OWNER и IMAGE_REPO явно." >&2
   exit 1
 fi
 
-# --- Формируем реестровые имена ---------------------------------------------
-case "${GITFLIC_LEVEL}" in
-  project)
-    if [ -z "${GITFLIC_PROJECT:-}" ]; then
-      echo "ERROR: GITFLIC_PROJECT не задан" >&2
-      exit 1
-    fi
-    REMOTE_BASE="${GITFLIC_REGISTRY}/project/${GITFLIC_OWNER}/${GITFLIC_PROJECT}/${IMAGE_NAME}"
-    ;;
-  company)
-    if [ -z "${GITFLIC_COMPANY:-}" ]; then
-      echo "ERROR: при GITFLIC_LEVEL=company задайте GITFLIC_COMPANY" >&2
-      exit 1
-    fi
-    REMOTE_BASE="${GITFLIC_REGISTRY}/company/${GITFLIC_COMPANY}/${IMAGE_NAME}"
-    ;;
-  instance)
-    REMOTE_BASE="${GITFLIC_REGISTRY}/${IMAGE_NAME}"
-    ;;
-  *)
-    echo "ERROR: неизвестный GITFLIC_LEVEL=${GITFLIC_LEVEL} (project|company|instance)" >&2
-    exit 1
-    ;;
-esac
+REMOTE_BASE="${REGISTRY}/${IMAGE_OWNER}/${IMAGE_REPO}/${IMAGE_NAME}"
 
 LOCAL_IMAGE="iceberg-rest:${VERSION}"
 REMOTE_VERSION="${REMOTE_BASE}:${VERSION}"
@@ -110,7 +88,7 @@ if ! docker image inspect "${LOCAL_IMAGE}" >/dev/null 2>&1; then
   exit 1
 fi
 
-echo ">>> Publish to GitFlic Docker Registry"
+echo ">>> Publish to GitHub Container Registry (GHCR)"
 echo "    local:  ${LOCAL_IMAGE}"
 echo "    remote: ${REMOTE_VERSION}"
 if [ "${PUSH_LATEST}" = "1" ]; then
@@ -118,17 +96,24 @@ if [ "${PUSH_LATEST}" = "1" ]; then
 fi
 
 # --- Авторизация -------------------------------------------------------------
-if [ "${NO_LOGIN}" != "1" ]; then
-  if [ -n "${GITFLIC_USER:-}" ] && [ -n "${GITFLIC_TOKEN:-}" ]; then
-    echo ">>> docker login ${GITFLIC_REGISTRY} (user=${GITFLIC_USER})"
-    echo "${GITFLIC_TOKEN}" | docker login "${GITFLIC_REGISTRY}" -u "${GITFLIC_USER}" --password-stdin
-  else
-    echo ">>> docker login ${GITFLIC_REGISTRY}"
-    echo "    Введите логин аккаунта и транспортный токен вместо пароля"
-    docker login "${GITFLIC_REGISTRY}"
-  fi
-else
+if [ "${NO_LOGIN}" = "1" ]; then
   echo ">>> Login skipped (--no-login)"
+elif [ -n "${GHCR_USER:-}" ] && [ -n "${GHCR_TOKEN:-}" ]; then
+  echo ">>> docker login ${REGISTRY} (user=${GHCR_USER})"
+  echo "${GHCR_TOKEN}" | docker login "${REGISTRY}" -u "${GHCR_USER}" --password-stdin
+elif command -v gh >/dev/null 2>&1 && gh auth token >/dev/null 2>&1; then
+  GHCR_USER="$(gh api user --jq .login)"
+  echo ">>> docker login ${REGISTRY} (gh CLI, user=${GHCR_USER})"
+  gh auth token | docker login "${REGISTRY}" -u "${GHCR_USER}" --password-stdin || {
+    echo "ERROR: не удалось войти в ${REGISTRY}." >&2
+    echo "       Токену gh CLI нужен scope write:packages:" >&2
+    echo "       gh auth refresh --scopes write:packages" >&2
+    exit 1
+  }
+else
+  echo ">>> docker login ${REGISTRY}"
+  echo "    Введите логин GitHub и personal access token (scope write:packages)"
+  docker login "${REGISTRY}"
 fi
 
 # --- Tag + push --------------------------------------------------------------

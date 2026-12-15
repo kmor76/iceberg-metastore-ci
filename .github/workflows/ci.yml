@@ -1,0 +1,156 @@
+# GitHub Actions: helm-lint, сборка образа из исходников apache/iceberg,
+# smoke-тест, интеграционный тест PyIceberg и публикация в GHCR.
+#
+# Публикация выполняется только для push в master и тегов v* (не для PR).
+# Образ: ghcr.io/<owner>/<repo>/iceberg-rest:{1.12.0,latest}
+# Чарт:  oci://ghcr.io/<owner>/charts/iceberg-metastore (по тегу v*)
+
+name: CI
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      no_cache:
+        description: "Пересобрать образ без кэша Docker"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  ICEBERG_VERSION: "1.12.0"
+  IMAGE_NAME: "iceberg-rest"
+  REGISTRY: ghcr.io
+  IMAGE: ghcr.io/${{ github.repository }}/iceberg-rest
+
+jobs:
+  helm:
+    name: Helm chart (lint / package / template)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.15.4
+
+      - name: helm lint
+        run: helm lint charts/iceberg-metastore
+
+      - name: helm package
+        run: helm package charts/iceberg-metastore --destination dist
+
+      - name: helm template (внешний S3)
+        run: |
+          helm template iceberg charts/iceberg-metastore \
+            --set catalog.s3.endpoint=https://s3.example.com \
+            --set catalog.warehouse=s3://example-bucket/warehouse \
+            > /dev/null
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: helm-chart
+          path: dist/*.tgz
+          retention-days: 7
+
+  image:
+    name: Build / test image
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      # Gradle-сборка Iceberg тяжёлая — освобождаем место на раннере.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo apt-get clean
+          df -h /
+
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:${{ env.ICEBERG_VERSION }}
+            ${{ env.IMAGE }}:latest
+          build-args: |
+            ICEBERG_VERSION=${{ env.ICEBERG_VERSION }}
+            ICEBERG_GIT_REF=apache-iceberg-${{ env.ICEBERG_VERSION }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          no-cache: ${{ inputs.no_cache || false }}
+
+      - name: Smoke test (GET /v1/config)
+        run: |
+          trap 'docker rm -f iceberg-smoke >/dev/null 2>&1 || true' EXIT
+          docker run -d --name iceberg-smoke "$IMAGE:${{ github.sha }}"
+          for i in $(seq 1 60); do
+            if docker exec iceberg-smoke curl -fs -o /dev/null http://localhost:8181/v1/config; then
+              echo "REST server is up"
+              break
+            fi
+            sleep 2
+          done
+          docker exec iceberg-smoke curl -fs http://localhost:8181/v1/config
+
+      - name: PyIceberg integration test
+        run: |
+          # docker-compose.test.yml ссылается на локальный образ iceberg-rest:1.12.0
+          docker tag "$IMAGE:${{ github.sha }}" "iceberg-rest:${ICEBERG_VERSION}"
+          docker compose -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from pyiceberg-test
+          docker compose -f docker-compose.test.yml down -v --remove-orphans
+
+      - name: Cleanup compose
+        if: always()
+        run: docker compose -f docker-compose.test.yml down -v --remove-orphans || true
+
+      - name: Push image
+        if: github.event_name != 'pull_request'
+        run: |
+          docker push "$IMAGE:${ICEBERG_VERSION}"
+          docker push "$IMAGE:latest"
+
+  chart-publish:
+    name: Publish Helm chart (OCI)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: helm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.15.4
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login "$REGISTRY" --username "${{ github.actor }}" --password-stdin
+
+      - name: Package and push chart
+        run: |
+          helm package charts/iceberg-metastore --destination dist
+          helm push dist/*.tgz "oci://$REGISTRY/${{ github.repository_owner }}/charts"

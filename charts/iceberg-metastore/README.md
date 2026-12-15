@@ -10,9 +10,9 @@ MinIO в chart не развёртывается — S3 задаётся пар�
 ## Быстрый старт
 
 ```bash
-# Pull-секрет для приватного реестра GitFlic
+# Pull-секрет для приватного реестра GHCR
 kubectl create secret docker-registry regcred \
-  --docker-server=registry.gitflic.ru --docker-username=<логин> --docker-password=<токен>
+  --docker-server=ghcr.io --docker-username=<логин> --docker-password=<PAT>
 
 helm install iceberg charts/iceberg-metastore \
   --set imagePullSecrets[0].name=regcred \
@@ -35,26 +35,26 @@ curl http://localhost:8181/v1/config
 
 ## Образ
 
-По умолчанию образ берётся из приватного реестра GitFlic:
+По умолчанию образ берётся из GitHub Container Registry:
 
 ```
-registry.gitflic.ru/project/kmor76/iceberg-metastore-ci/iceberg-rest:1.12.0
+ghcr.io/kmor76/iceberg-metastore-ci/iceberg-rest:1.12.0
 ```
 
-Реестр приватный — задайте `imagePullSecrets` (секрет `dockerconfigjson`):
+Если пакет приватный — задайте `imagePullSecrets` (секрет `dockerconfigjson`):
 
 ```bash
 kubectl create secret docker-registry regcred \
-  --docker-server=registry.gitflic.ru \
+  --docker-server=ghcr.io \
   --docker-username=<логин> \
-  --docker-password=<транспортный токен>
+  --docker-password=<personal access token>
 ```
 
 ## Параметры
 
 | Параметр | Описание | По умолчанию |
 |---|---|---|
-| `image.repository` / `image.tag` | Образ метастора | GitFlic registry / `1.12.0` |
+| `image.repository` / `image.tag` | Образ метастора | GHCR / `1.12.0` |
 | `replicaCount` | Реплик метастора | `1` |
 | `service.port` | Порт REST-сервиса | `8181` |
 | `catalog.jdbc.database/user/password` | Доступ к PostgreSQL | `iceberg` |

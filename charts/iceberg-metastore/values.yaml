@@ -1,6 +1,6 @@
-# -- Образ метастора (собран из исходников, опубликован в реестр GitFlic).
+# -- Образ метастора (собран из исходников, опубликован в GitHub Container Registry).
 image:
-  repository: registry.gitflic.ru/project/kmor76/iceberg-metastore-ci/iceberg-rest
+  repository: ghcr.io/kmor76/iceberg-metastore-ci/iceberg-rest
   # Тег образа. После пересборки образа (напр. с новым pg-драйвером) обновите тег.
   tag: 1.12.0
   pullPolicy: IfNotPresent
@@ -8,7 +8,7 @@ image:
 # -- Секрет для pull изображения из приватного реестра (dockerconfigjson).
 # Создайте сами, например:
 #   kubectl create secret docker-registry regcred \
-#     --docker-server=registry.gitflic.ru --docker-username=<user> --docker-password=<token>
+#     --docker-server=ghcr.io --docker-username=<user> --docker-password=<PAT>
 imagePullSecrets: []
 #   - name: regcred
 
